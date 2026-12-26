@@ -1,6 +1,6 @@
 ---
 name: yooooo-notify-im
-description: Send user-requested text, images, conclusions, summaries, task results, completion alerts, or conversation excerpts to a configured IM destination through yooooo-message-hub and yooooo-notifier.
+description: Send user-requested text, images, conclusions, summaries, task results, completion alerts, or conversation excerpts to a configured IM destination through yooooo-message-hub.
 ---
 
 # Notify IM

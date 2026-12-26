@@ -1,6 +1,6 @@
 # Client protocol
 
-The client reads `~/.config/yooooo-notifier/client.json` by default:
+The client reads `~/.config/yooooo-message-hub/client.json` by default:
 
 ```json
 {

@@ -9,19 +9,22 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sys
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Optional
 from urllib import error, request
 
 
-DEFAULT_CONFIG_PATH = Path.home() / ".config" / "yooooo-notifier" / "client.json"
+DEFAULT_CONFIG_PATH = Path.home() / ".config" / "yooooo-message-hub" / "client.json"
+CLIENT_VERSION = "3.0.0"
 MAX_PHOTO_BYTES = 4_000_000
 SUPPORTED_PHOTO_TYPES = {"image/jpeg", "image/png", "image/webp"}
+VALID_LEVELS = ("info", "success", "warning", "error")
 
 
 class ClientError(Exception):
@@ -37,7 +40,7 @@ class ClientConfig:
 
 
 def load_config(path: Path) -> ClientConfig:
-    file_values: dict[str, Any] = {}
+    file_values: Dict[str, Any] = {}
     if path.exists():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -48,11 +51,15 @@ def load_config(path: Path) -> ClientConfig:
         file_values = loaded
 
     endpoint = os.environ.get("YOOOOO_NOTIFY_URL") or file_values.get("endpoint")
-    client_id = os.environ.get("YOOOOO_NOTIFY_CLIENT_ID") or file_values.get("client_id", "codex")
+    client_id = (
+        os.environ.get("YOOOOO_NOTIFY_CLIENT_ID")
+        or file_values.get("client_id", "codex")
+    )
     hmac_key = os.environ.get("YOOOOO_NOTIFY_HMAC_KEY") or file_values.get("hmac_key")
-    default_destination = file_values.get(
-        "default_destination",
-        "telegram_default",
+    default_destination = (
+        file_values.get("default_destination")
+        or file_values.get("default_target")
+        or "telegram_default"
     )
 
     if not isinstance(endpoint, str) or not endpoint.strip():
@@ -61,14 +68,16 @@ def load_config(path: Path) -> ClientConfig:
         raise ClientError("missing client_id in config or YOOOOO_NOTIFY_CLIENT_ID")
     if not isinstance(hmac_key, str) or len(hmac_key) < 32:
         raise ClientError("hmac_key must contain at least 32 characters")
-    if not isinstance(default_destination, str) or not default_destination.strip():
-        raise ClientError("default_destination is required")
+    if not isinstance(default_destination, str) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,64}", default_destination
+    ):
+        raise ClientError("default_destination must be a configured destination")
 
     return ClientConfig(
         endpoint=endpoint.rstrip("/"),
         client_id=client_id.strip(),
         hmac_key=hmac_key,
-        default_destination=default_destination.strip(),
+        default_destination=default_destination,
     )
 
 
@@ -78,7 +87,7 @@ def signature(key: str, client: str, timestamp: int, nonce: str, body: bytes) ->
     return hmac.new(key.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 
 
-def detect_photo_type(data: bytes) -> str | None:
+def detect_photo_type(data: bytes) -> Optional[str]:
     if data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -88,7 +97,7 @@ def detect_photo_type(data: bytes) -> str | None:
     return None
 
 
-def encode_photo(path: Path) -> dict[str, str]:
+def encode_photo(path: Path) -> Dict[str, str]:
     try:
         if not path.is_file():
             raise ClientError(f"image path is not a regular file: {path}")
@@ -103,7 +112,9 @@ def encode_photo(path: Path) -> dict[str, str]:
         content_type = detect_photo_type(data)
         if content_type not in SUPPORTED_PHOTO_TYPES:
             supported = ", ".join(sorted(SUPPORTED_PHOTO_TYPES))
-            raise ClientError(f"unsupported image type; expected one of {supported}: {path}")
+            raise ClientError(
+                f"unsupported image type; expected one of {supported}: {path}"
+            )
         encoded = base64.b64encode(data).decode("ascii")
     except OSError as exc:
         raise ClientError(f"cannot read image file: {path}") from exc
@@ -116,10 +127,10 @@ def encode_photo(path: Path) -> dict[str, str]:
     }
 
 
-def check_health(config: ClientConfig, timeout: float) -> dict[str, Any]:
+def check_health(config: ClientConfig, timeout: float) -> Dict[str, Any]:
     health_request = request.Request(
         f"{config.endpoint}/health",
-        headers={"User-Agent": "notify-im-client/1.0.0"},
+        headers={"User-Agent": f"notify-im-client/{CLIENT_VERSION}"},
         method="GET",
     )
     return _execute_json(health_request, timeout)
@@ -127,13 +138,13 @@ def check_health(config: ClientConfig, timeout: float) -> dict[str, Any]:
 
 def send_notification(
     config: ClientConfig,
-    payload: dict[str, Any],
+    payload: Dict[str, Any],
     *,
     timeout: float,
-    attempts: int = 3,
-) -> dict[str, Any]:
+    attempts: int = 2,
+) -> Dict[str, Any]:
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    last_error: ClientError | None = None
+    last_error: Optional[ClientError] = None
 
     for attempt in range(attempts):
         timestamp = int(time.time())
@@ -144,7 +155,7 @@ def send_notification(
             data=body,
             headers={
                 "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": "notify-im-client/1.0.0",
+                "User-Agent": f"notify-im-client/{CLIENT_VERSION}",
                 "X-Notify-Client": config.client_id,
                 "X-Notify-Timestamp": str(timestamp),
                 "X-Notify-Nonce": nonce,
@@ -171,13 +182,16 @@ def send_notification(
 
 
 class ServiceResponseError(ClientError):
-    def __init__(self, status: int, payload: dict[str, Any]) -> None:
-        super().__init__(f"notification service returned HTTP {status}: {payload.get('error', 'unknown_error')}")
+    def __init__(self, status: int, payload: Dict[str, Any]) -> None:
+        super().__init__(
+            f"notification service returned HTTP {status}: "
+            f"{payload.get('error', 'unknown_error')}"
+        )
         self.status = status
         self.payload = payload
 
 
-def _execute_json(http_request: request.Request, timeout: float) -> dict[str, Any]:
+def _execute_json(http_request: request.Request, timeout: float) -> Dict[str, Any]:
     try:
         with request.urlopen(http_request, timeout=timeout) as response:
             raw = response.read()
@@ -197,7 +211,7 @@ def _execute_json(http_request: request.Request, timeout: float) -> dict[str, An
     return payload
 
 
-def _parse_response(raw: bytes) -> dict[str, Any]:
+def _parse_response(raw: bytes) -> Dict[str, Any]:
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -208,14 +222,20 @@ def _parse_response(raw: bytes) -> dict[str, Any]:
 
 
 def _arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Send a signed notification to a configured IM channel")
+    parser = argparse.ArgumentParser(
+        description="Send a signed notification to a configured IM channel"
+    )
     parser.add_argument(
         "--config",
         type=Path,
         default=Path(os.environ.get("YOOOOO_NOTIFY_CONFIG", DEFAULT_CONFIG_PATH)),
         help=f"client config path (default: {DEFAULT_CONFIG_PATH})",
     )
-    parser.add_argument("--check", action="store_true", help="check endpoint and server configuration")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="check endpoint and server configuration",
+    )
     parser.add_argument("--title", default="Codex 通知", help="notification title")
     parser.add_argument(
         "--image",
@@ -229,8 +249,24 @@ def _arguments() -> argparse.Namespace:
         help="configured destination id",
     )
     parser.add_argument("--source", default="codex", help="notification source label")
-    parser.add_argument("--request-id", default=None, help="stable request id; defaults to a UUID")
-    parser.add_argument("--timeout", type=float, default=50.0, help="HTTP timeout in seconds")
+    parser.add_argument(
+        "--level",
+        choices=VALID_LEVELS,
+        default="info",
+        help="notification severity level",
+    )
+    parser.add_argument("--summary", default="", help="optional short summary")
+    parser.add_argument(
+        "--request-id",
+        default=None,
+        help="stable request id; defaults to a UUID",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=30.0,
+        help="HTTP timeout in seconds",
+    )
     return parser.parse_args()
 
 
@@ -245,9 +281,11 @@ def main() -> int:
             if not body.strip() and args.image is None:
                 raise ClientError("notification body must be provided on stdin")
             request_id = args.request_id or str(uuid.uuid4())
-            params = {
+            params: Dict[str, Any] = {
                 "title": args.title,
                 "body": body,
+                "summary": args.summary,
+                "level": args.level,
                 "source": args.source,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -262,7 +300,10 @@ def main() -> int:
             }
             result = send_notification(config, payload, timeout=args.timeout)
     except ClientError as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        print(
+            json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False),
+            file=sys.stderr,
+        )
         return 1
 
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
