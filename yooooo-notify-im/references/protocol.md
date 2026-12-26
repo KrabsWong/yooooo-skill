@@ -30,15 +30,27 @@ Environment variables override the endpoint and credentials:
   "params": {
     "title": "Title",
     "body": "Body",
-    "source": "codex"
+    "summary": "Optional short preview",
+    "level": "info",
+    "source": "codex",
+    "created_at": "2026-12-27T00:00:00+00:00"
   }
 }
 ```
 
-Photo requests add `params.media` with `kind`, `filename`, `content_type`, and
-`data_base64`.
+Optional CLI flags include `--level` (`info`, `success`, `warning`, `error`),
+`--summary`, `--source`, `--destination`, `--request-id`, and `--timeout`
+(default `30.0`, `attempts=2`). Photo requests add `params.media` with `kind`,
+`filename`, `content_type`, and `data_base64`.
 
-The client accepts JPEG, PNG, and WebP photos up to 4,000,000 bytes. This conservative limit leaves room for Base64 and JSON overhead under SCF's 6 MB synchronous request-event limit. The relay must reject unsupported protocol versions instead of ignoring `media`, and must decode the content only after request authentication and size validation. It sends the first 1024 characters of `title` plus `body` as the Telegram photo caption and sends any remainder as ordinary text chunks.
+The client accepts JPEG, PNG, and WebP photos up to 4,000,000 bytes. This
+conservative limit leaves room for Base64 and JSON overhead under SCF's 6 MB
+synchronous request-event limit. `yooooo-message-hub` validates and decodes
+media only after HMAC authentication and size checks. The Telegram adapter
+delivers text and embedded photos as Rich Messages (standard Markdown, up to
+32,768 characters per chunk) and automatically falls back to plain
+`sendMessage` / `sendPhoto` (1,024-character caption plus remainder text chunks)
+if Telegram rejects Rich Markdown formatting.
 
 The canonical signature value is:
 
@@ -50,8 +62,32 @@ v1
 <sha256_of_body>
 ```
 
-The service returns `status=delivered` only after Telegram returns message IDs for every text chunk or the photo. A non-zero client exit code means delivery was not confirmed. If an error contains `sent_chunks` greater than zero, treat it as partial delivery and do not automatically resend the whole notification.
+The service returns `status=delivered` only after the upstream channel confirms
+every delivered chunk or photo. A non-zero client exit code means delivery was
+not confirmed. If an error contains `sent_chunks` greater than zero, treat it as
+partial delivery and do not automatically resend the whole notification.
 
-The public `GET /health` endpoint checks that required SCF environment variables exist. It does not contact Telegram. Version 2 relays should include `capabilities: ["text", "photo"]` in the health response. Use a real signed notification to verify the bot token, channel permissions, and Telegram network connectivity.
+The public `GET /health` endpoint always returns HTTP 200 and reports
+`service: "yooooo-message-hub"`, `version: "3.0.0"`, `protocol_version: 3`,
+`delivery_mode` (`"local"` when destinations are configured on the hub),
+registered `providers` and `adapters`, and per-destination metadata including
+`capabilities` (for example `["text", "photo", "rich_markdown", "blocks"]`). It
+does not contact Telegram; use a real signed notification to verify bot tokens,
+channel permissions, and outbound connectivity.
 
-Read [scf-deployment.md](scf-deployment.md) when building, deploying, or replacing the Tencent SCF relay.
+## Migrating from legacy `yooooo-notifier`
+
+Clients previously configured for `yooooo-notifier` can migrate in three steps:
+
+1. Update the `yooooo-notify-im` Skill (for example `git pull` in `yooooo-skill`).
+2. Create `~/.config/yooooo-message-hub/client.json` (`chmod 600`) pointing
+   `endpoint` to the `yooooo-message-hub` Function URL, `hmac_key` to
+   `YOOOOO_HUB_INGRESS_HMAC_KEY`, and `default_destination` to a configured
+   destination ID (such as `telegram_default`). Multiple machines sharing the
+   same `yooooo-message-hub` instance reuse the same `endpoint` and `hmac_key`
+   and may customize `client_id`.
+3. Verify with `notify.py --check` (`delivery_mode: "local"`) and a test
+   message, then remove `~/.config/yooooo-notifier/`.
+
+Read [scf-deployment.md](scf-deployment.md) when building, deploying, or
+upgrading the Tencent SCF hub.

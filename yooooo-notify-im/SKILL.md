@@ -16,7 +16,7 @@ Send notifications through the bundled deterministic client. Never call Telegram
 5. Resolve `scripts/notify.py` relative to this skill directory and pass the message or image caption on standard input. Use an absolute script path when invoking it. Add `--image /absolute/path/to/image` for a Telegram photo; omit standard input only when the user wants no caption.
 6. Report success only when the client returns JSON with `"status":"delivered"`. Include the returned `request_id` in the result. If the client fails, report the failure without claiming delivery.
 
-Use this invocation shape:
+Use this invocation shape (optional `--level info|success|warning|error` and `--summary "<short preview>"`):
 
 ```bash
 python3 /absolute/path/to/yooooo-notify-im/scripts/notify.py --title "<short title>" <<'NOTIFY_EOF'
@@ -34,7 +34,7 @@ python3 /absolute/path/to/yooooo-notify-im/scripts/notify.py \
 NOTIFY_EOF
 ```
 
-Use `python3 /absolute/path/to/yooooo-notify-im/scripts/notify.py --check` when diagnosing configuration or endpoint reachability. Read [references/protocol.md](references/protocol.md) only when configuration, response handling, or protocol details are needed. Read [references/scf-deployment.md](references/scf-deployment.md) when the user asks to package, deploy, or upgrade the Tencent SCF relay.
+Use `python3 /absolute/path/to/yooooo-notify-im/scripts/notify.py --check` when diagnosing configuration or endpoint reachability. Read [references/protocol.md](references/protocol.md) when configuration, migration, response handling, or protocol details are needed. Read [references/scf-deployment.md](references/scf-deployment.md) when the user asks to package, deploy, or upgrade the Tencent SCF hub.
 
 ## Safety
 
