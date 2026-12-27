@@ -16,3 +16,6 @@
 [submodule "external/yizhiyanhua-ai/fireworks-tech-graph"]
 	path = external/yizhiyanhua-ai/fireworks-tech-graph
 	url = git@github.com:yizhiyanhua-ai/fireworks-tech-graph.git
+[submodule "external/KrabsWong/sim-farm"]
+	path = external/KrabsWong/sim-farm
+	url = git@github.com:KrabsWong/sim-farm.git
